@@ -648,10 +648,10 @@ mod tests {
     fn a_host_float_mode_changes_the_translation_identity() {
         // `shader_cache::build` hashes the same bits; a warm entry made under
         // one mode must not be reused under another.
-        assert_ne!(translation_settings_for(0, false), translation_settings_for(1, false));
-        assert_ne!(translation_settings_for(1, false), translation_settings_for(0b111, false));
-        assert_eq!(translation_settings_for(0b101, false), translation_settings_for(0b101, false));
-        assert_ne!(translation_settings_for(0, false), translation_settings_for(0, true));
+        assert_ne!(translation_settings_for(0, false, false), translation_settings_for(1, false, false));
+        assert_ne!(translation_settings_for(1, false, false), translation_settings_for(0b111, false, false));
+        assert_eq!(translation_settings_for(0b101, false, false), translation_settings_for(0b101, false, false));
+        assert_ne!(translation_settings_for(0, false, false), translation_settings_for(0, true, false));
     }
 
     #[test]
