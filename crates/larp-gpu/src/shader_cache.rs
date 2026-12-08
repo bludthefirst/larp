@@ -85,7 +85,11 @@ fn build_for(limit: u32, skip_heap_umin: bool, is_amd: bool) -> [u8; 32] {
     ]);
     hash.update(&larp_shader::emit::host_float_bits().to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
-    hash.update(&[u8::from(skip_heap_umin), u8::from(is_amd)]);
+    hash.update(&[
+        u8::from(skip_heap_umin),
+        u8::from(is_amd),
+        u8::from(larp_shader::emit::host_native16()),
+    ]);
     for name in larp_shader::SWITCHES {
         hash.update(name.as_bytes());
         hash.update(b"=");

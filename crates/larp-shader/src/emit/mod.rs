@@ -124,8 +124,8 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{
-    bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_is_amd, host_nvidia,
-    host_uses_wave32, set_host_amd, set_host_max_wave, set_host_nvidia,
+    bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_is_amd, host_native16,
+    host_nvidia, host_uses_wave32, set_host_amd, set_host_max_wave, set_host_native16, set_host_nvidia,
 };
 pub use rect::rect_list_gs;
 pub use shader::{
@@ -249,7 +249,8 @@ pub(crate) fn skip_heap_umin_clamp_for(is_amd: bool, on_wine: bool) -> bool {
 ///   32 a first-lane read of two host waves without the round that asks
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
-///   over the blocks above it.
+///   over the blocks above it, 1024 native SM 6.2 16-bit float ops where
+///   the host supports them.
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
