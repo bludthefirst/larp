@@ -135,6 +135,7 @@ pub const SWITCHES: &[&str] = &[
     "LARP_DEFER_DISCARDS",
     "LARP_HEAP_FIRST_LANE",
     "LARP_HOST_WAVE",
+    "LARP_IEEE_MUL",
     "LARP_JOIN_EDGES",
     "LARP_LOOP_EXIT",
     "LARP_LOOP_REPORT",
