@@ -551,24 +551,25 @@ fn scoped_rules_invalidation_preserves_unaffected_cache_entries() {
 
 #[cfg(test)]
 #[test]
-<<<<<<< HEAD
 fn windows_amd_skip_heap_umin_has_distinct_shader_cache_key() {
     let limit = larp_shader::emit::DEFAULT_LOOP_LIMIT;
-    let clamped = build_for(limit, false);
-    let skipped = build_for(limit, true);
+    let clamped = build_for(limit, false, false);
+    let skipped = build_for(limit, true, false);
     assert_ne!(
         clamped, skipped,
         "Windows AMD heap-view translations must not collide with Wine/NVIDIA shader caches"
     );
-    assert_eq!(clamped, build_for(limit, false));
-    assert_eq!(skipped, build_for(limit, true));
-=======
+    assert_eq!(clamped, build_for(limit, false, false));
+    assert_eq!(skipped, build_for(limit, true, false));
+}
+
+#[cfg(test)]
+#[test]
 fn amd_and_non_amd_have_distinct_shader_cache_keys() {
     let limit = larp_shader::emit::DEFAULT_LOOP_LIMIT;
-    let non_amd = build_for(limit, false);
-    let amd = build_for(limit, true);
+    let non_amd = build_for(limit, false, false);
+    let amd = build_for(limit, false, true);
     assert_ne!(non_amd, amd, "AMD Wave32 CS translations must not collide with non-AMD shader caches");
-    assert_eq!(non_amd, build_for(limit, false));
-    assert_eq!(amd, build_for(limit, true));
->>>>>>> 61e348c (perf(shader): emit WaveSize(32) for lane-independent compute shaders on AMD)
+    assert_eq!(non_amd, build_for(limit, false, false));
+    assert_eq!(amd, build_for(limit, false, true));
 }
