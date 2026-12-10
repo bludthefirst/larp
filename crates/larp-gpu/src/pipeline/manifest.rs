@@ -485,7 +485,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 /// (`host_uses_wave32`), the host's float lowering mode
 /// (`host_float_bits`), whether the host is NVIDIA's (`host_nvidia`),
 /// whether heap-descriptor buffer accesses skip the offset clamp
-/// (`skip_heap_umin_clamp_enabled`),
+/// (`skip_heap_umin_clamp_enabled`), whether the host is AMD's (`host_is_amd`),
 /// every switch a translation reads
 /// (`larp_shader::SWITCHES`) and the clean-up passes (`shader_opt`). This
 /// hashes the same settings, by the same accessors, the switches by name
@@ -497,12 +497,11 @@ fn translation_settings() -> [u8; 32] {
     translation_settings_for(
         larp_shader::emit::host_float_bits(),
         larp_shader::emit::skip_heap_umin_clamp_enabled(),
+        larp_shader::emit::host_is_amd(),
     )
 }
 
-/// [`translation_settings`], with the host's float bits and heap-offset clamp
-/// mode given so a test can prove they change the identity.
-fn translation_settings_for(float_bits: u32, skip_heap_umin: bool) -> [u8; 32] {
+fn translation_settings_for(float_bits: u32, skip_heap_umin: bool, is_amd: bool) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     hash.update(&larp_shader::emit::loop_limit().to_le_bytes());
     // The view heap's limits follow from the host's regions, known once
@@ -515,7 +514,7 @@ fn translation_settings_for(float_bits: u32, skip_heap_umin: bool) -> [u8; 32] {
     // under another mode must not be reused.
     hash.update(&float_bits.to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
-    hash.update(&[u8::from(skip_heap_umin)]);
+    hash.update(&[u8::from(skip_heap_umin), u8::from(is_amd)]);
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
     hash.update(&(larp_shader::SWITCHES.len() as u64).to_le_bytes());
     for name in larp_shader::SWITCHES {

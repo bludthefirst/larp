@@ -57,11 +57,15 @@ fn build() -> &'static [u8; 32] {
                 "LARP_SHADER_LOOP_LIMIT: translated loops stop sooner"
             );
         }
-        build_for(limit, larp_shader::emit::skip_heap_umin_clamp_enabled())
+        build_for(
+            limit,
+            larp_shader::emit::skip_heap_umin_clamp_enabled(),
+            larp_shader::emit::host_is_amd(),
+        )
     })
 }
 
-fn build_for(limit: u32, skip_heap_umin: bool) -> [u8; 32] {
+fn build_for(limit: u32, skip_heap_umin: bool, is_amd: bool) -> [u8; 32] {
     let mut hash = blake3::Hasher::new();
     for source in larp_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
         hash.update(&(source.len() as u64).to_le_bytes());
@@ -81,7 +85,7 @@ fn build_for(limit: u32, skip_heap_umin: bool) -> [u8; 32] {
     ]);
     hash.update(&larp_shader::emit::host_float_bits().to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
-    hash.update(&[u8::from(skip_heap_umin)]);
+    hash.update(&[u8::from(skip_heap_umin), u8::from(is_amd)]);
     for name in larp_shader::SWITCHES {
         hash.update(name.as_bytes());
         hash.update(b"=");
@@ -547,6 +551,7 @@ fn scoped_rules_invalidation_preserves_unaffected_cache_entries() {
 
 #[cfg(test)]
 #[test]
+<<<<<<< HEAD
 fn windows_amd_skip_heap_umin_has_distinct_shader_cache_key() {
     let limit = larp_shader::emit::DEFAULT_LOOP_LIMIT;
     let clamped = build_for(limit, false);
@@ -557,4 +562,13 @@ fn windows_amd_skip_heap_umin_has_distinct_shader_cache_key() {
     );
     assert_eq!(clamped, build_for(limit, false));
     assert_eq!(skipped, build_for(limit, true));
+=======
+fn amd_and_non_amd_have_distinct_shader_cache_keys() {
+    let limit = larp_shader::emit::DEFAULT_LOOP_LIMIT;
+    let non_amd = build_for(limit, false);
+    let amd = build_for(limit, true);
+    assert_ne!(non_amd, amd, "AMD Wave32 CS translations must not collide with non-AMD shader caches");
+    assert_eq!(non_amd, build_for(limit, false));
+    assert_eq!(amd, build_for(limit, true));
+>>>>>>> 61e348c (perf(shader): emit WaveSize(32) for lane-independent compute shaders on AMD)
 }
