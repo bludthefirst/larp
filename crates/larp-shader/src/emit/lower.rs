@@ -3490,7 +3490,7 @@ impl<'a> Lower<'a> {
                     matches!(inst.fields, Fields::Image { .. } | Fields::Buffer { .. })
                         && inst.name().contains("load")
                         && l.descriptors
-                            .get(&(bi, ii))
+                            .get(&((bi, ii), false))
                             .and_then(|src| l.used_kind(src))
                             .is_none_or(|u| u.kind == ResourceType::Uav)
                 })
@@ -11584,8 +11584,14 @@ impl<'a> Lower<'a> {
             "v_cvt_pkrtz_f16_f32" => {
                 let (a, bb) = (f(self, 0)?, f(self, 1)?);
                 // (toward zero whatever MODE says)
-                let lo = self.f16_bits(a, true);
-                let hi_raw = self.f16_bits(bb, true);
+                let (lo, hi_raw) = if host_is_amd() {
+                    (
+                        self.s.op(c, "legacyF32ToF16", Attr::ReadNone, self.s.t.i32, 130, &[a]),
+                        self.s.op(c, "legacyF32ToF16", Attr::ReadNone, self.s.t.i32, 130, &[bb]),
+                    )
+                } else {
+                    (self.f16_bits(a, true), self.f16_bits(bb, true))
+                };
                 let sh = self.s.m.i32(16);
                 let hi = self.s.m.bin(c, Bin::Shl, hi_raw, sh);
                 let r = self.s.m.bin(c, Bin::Or, lo, hi);
@@ -12449,6 +12455,10 @@ impl<'a> Lower<'a> {
         };
         if name == "v_cvt_f16_f32" {
             let f = self.fsrc(inst, 0)?;
+            if native_rne {
+                let h = self.s.m.cast(c, Cast::FpTrunc, f, self.s.m.half());
+                return native_half_result(self, h);
+            }
             return float_result(self, f);
         }
         if float2.contains(&name) {
@@ -12477,7 +12487,10 @@ impl<'a> Lower<'a> {
             return float_result(self, r);
         }
         if float3.contains(&name) {
-            if native_rne && matches!(name, "v_max3_f16" | "v_min3_f16") {
+            if native_rne
+                && (matches!(name, "v_max3_f16" | "v_min3_f16" | "v_mad_f16")
+                    || (host_is_amd() && name == "v_fma_f16"))
+            {
                 let (a, b, acc) = (
                     self.half_f16_src(inst, 0)?,
                     self.half_f16_src(inst, 1)?,
@@ -12491,6 +12504,11 @@ impl<'a> Lower<'a> {
                     "v_min3_f16" => {
                         let t = self.half_max_min(false, a, b);
                         self.half_max_min(false, t, acc)
+                    }
+                    "v_fma_f16" => self.tertiary_f16(46, a, b, acc),
+                    "v_mad_f16" => {
+                        let p = self.s.m.bin(c, Bin::Mul, a, b);
+                        self.s.m.bin(c, Bin::Add, p, acc)
                     }
                     _ => unreachable!(),
                 };
@@ -12812,7 +12830,7 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         let f32t = self.s.t.f32;
         if float
-            && op != "fma_f16"
+            && (op != "fma_f16" || host_is_amd())
             && self.native_f16()
             && self.mode16 == Some(0)
             && v.sdwa.is_none()
@@ -13001,18 +13019,17 @@ impl<'a> Lower<'a> {
             }
             "v_mul_u32_u24" | "v_mul_i32_i24" => {
                 let (a, b) = (s(self, 0)?, s(self, 1)?);
-                let (sh, op) = (
-                    k(self, 8),
-                    if name == "v_mul_i32_i24" {
-                        Bin::AShr
-                    } else {
-                        Bin::LShr
-                    },
-                );
-                let a = self.s.m.bin(c, Bin::Shl, a, sh);
-                let a = self.s.m.bin(c, op, a, sh);
-                let b = self.s.m.bin(c, Bin::Shl, b, sh);
-                let b = self.s.m.bin(c, op, b, sh);
+                let (a, b) = if name == "v_mul_u32_u24" {
+                    let m24 = k(self, 0x00FF_FFFF);
+                    (self.s.m.bin(c, Bin::And, a, m24), self.s.m.bin(c, Bin::And, b, m24))
+                } else {
+                    let sh = k(self, 8);
+                    let a = self.s.m.bin(c, Bin::Shl, a, sh);
+                    let a = self.s.m.bin(c, Bin::AShr, a, sh);
+                    let b = self.s.m.bin(c, Bin::Shl, b, sh);
+                    let b = self.s.m.bin(c, Bin::AShr, b, sh);
+                    (a, b)
+                };
                 self.s.m.bin(c, Bin::Mul, a, b)
             }
             "v_bfe_u32" | "v_bfe_i32" => {
@@ -13045,23 +13062,34 @@ impl<'a> Lower<'a> {
             "v_alignbit_b32" | "v_alignbyte_b32" => {
                 // The low dword of {a, b} >> shift.
                 let (a, b, sh) = (s(self, 0)?, s(self, 1)?, s(self, 2)?);
-                let sh = if name == "v_alignbyte_b32" {
-                    let three = k(self, 3);
-                    let t = self.s.m.bin(c, Bin::And, sh, three);
-                    let k3 = k(self, 3);
-                    self.s.m.bin(c, Bin::Shl, t, k3)
+                if let Some(sv) = self.s.m.int_k(sh) {
+                    let shift = if name == "v_alignbyte_b32" { (sv & 3) * 8 } else { sv & 31 };
+                    if shift == 0 {
+                        b
+                    } else {
+                        let lo = self.s.m.bin(c, Bin::LShr, b, k(self, shift));
+                        let hi = self.s.m.bin(c, Bin::Shl, a, k(self, 32 - shift));
+                        self.s.m.bin(c, Bin::Or, lo, hi)
+                    }
                 } else {
-                    m31(self, sh)
-                };
-                let k32 = k(self, 32);
-                let lo = self.s.m.bin(c, Bin::LShr, b, sh);
-                let left = self.s.m.bin(c, Bin::Sub, k32, sh);
-                let left = m31(self, left);
-                let hi = self.s.m.bin(c, Bin::Shl, a, left);
-                let zero = k(self, 0);
-                let none = self.s.m.cmp(c, pred::EQ, sh, zero);
-                let hi = self.s.m.select(c, none, zero, hi);
-                self.s.m.bin(c, Bin::Or, lo, hi)
+                    let sh = if name == "v_alignbyte_b32" {
+                        let three = k(self, 3);
+                        let t = self.s.m.bin(c, Bin::And, sh, three);
+                        let k3 = k(self, 3);
+                        self.s.m.bin(c, Bin::Shl, t, k3)
+                    } else {
+                        m31(self, sh)
+                    };
+                    let k32 = k(self, 32);
+                    let lo = self.s.m.bin(c, Bin::LShr, b, sh);
+                    let left = self.s.m.bin(c, Bin::Sub, k32, sh);
+                    let left = m31(self, left);
+                    let hi = self.s.m.bin(c, Bin::Shl, a, left);
+                    let zero = k(self, 0);
+                    let none = self.s.m.cmp(c, pred::EQ, sh, zero);
+                    let hi = self.s.m.select(c, none, zero, hi);
+                    self.s.m.bin(c, Bin::Or, lo, hi)
+                }
             }
             "v_bfrev_b32" => {
                 let a = s(self, 0)?;
@@ -13077,18 +13105,17 @@ impl<'a> Lower<'a> {
             }
             "v_mad_u32_u24" | "v_mad_i32_i24" => {
                 let (a, b, d) = (s(self, 0)?, s(self, 1)?, s(self, 2)?);
-                let (sh, op) = (
-                    k(self, 8),
-                    if name == "v_mad_i32_i24" {
-                        Bin::AShr
-                    } else {
-                        Bin::LShr
-                    },
-                );
-                let a = self.s.m.bin(c, Bin::Shl, a, sh);
-                let a = self.s.m.bin(c, op, a, sh);
-                let b = self.s.m.bin(c, Bin::Shl, b, sh);
-                let b = self.s.m.bin(c, op, b, sh);
+                let (a, b) = if name == "v_mad_u32_u24" {
+                    let m24 = k(self, 0x00FF_FFFF);
+                    (self.s.m.bin(c, Bin::And, a, m24), self.s.m.bin(c, Bin::And, b, m24))
+                } else {
+                    let sh = k(self, 8);
+                    let a = self.s.m.bin(c, Bin::Shl, a, sh);
+                    let a = self.s.m.bin(c, Bin::AShr, a, sh);
+                    let b = self.s.m.bin(c, Bin::Shl, b, sh);
+                    let b = self.s.m.bin(c, Bin::AShr, b, sh);
+                    (a, b)
+                };
                 let m = self.s.m.bin(c, Bin::Mul, a, b);
                 self.s.m.bin(c, Bin::Add, m, d)
             }

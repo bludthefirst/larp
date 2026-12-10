@@ -535,8 +535,10 @@ impl Module {
             }
         }
         if passes & COALESCE != 0 && self.coalesce_raw_loads() {
+            dead_clean = false;
             if passes & (FOLD | REUSE | FACTS | LOADS | FIXED) != 0 {
-                self.merge(passes);
+                let effects = effects.as_deref().expect("effects computed");
+                self.merge(passes, effects);
             }
         }
         if passes & DEAD != 0 {

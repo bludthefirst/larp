@@ -67,6 +67,12 @@ impl Lower<'_> {
         self.s.op(self.cur, "binary.f16", Attr::ReadNone, f16t, op, &[a, b])
     }
 
+    /// Emits `dx.op.tertiary.f16` (e.g. opcode 46 `FMad`) for native `half`.
+    pub(super) fn tertiary_f16(&mut self, op: u32, a: V, b: V, c: V) -> V {
+        let f16t = self.s.m.half();
+        self.s.op(self.cur, "tertiary.f16", Attr::ReadNone, f16t, op, &[a, b, c])
+    }
+
     /// Native `half` maximum (`max`) or minimum preserving RDNA2 signed-zero ordering.
     pub(super) fn half_max_min(&mut self, max: bool, a: V, b: V) -> V {
         let c = self.cur;
@@ -211,6 +217,7 @@ impl Lower<'_> {
                 "mul_f16" => self.s.m.bin(c, Bin::Mul, xs[0], xs[1]),
                 "min_f16" => self.half_max_min(false, xs[0], xs[1]),
                 "max_f16" => self.half_max_min(true, xs[0], xs[1]),
+                "fma_f16" => self.tertiary_f16(46, xs[0], xs[1], xs[2]),
                 _ => unreachable!(),
             };
             if v.clamp {
