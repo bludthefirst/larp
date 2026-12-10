@@ -12456,7 +12456,8 @@ impl<'a> Lower<'a> {
         if name == "v_cvt_f16_f32" {
             let f = self.fsrc(inst, 0)?;
             if native_rne {
-                let h = self.s.m.cast(c, Cast::FpTrunc, f, self.s.m.half());
+                let f16t = self.s.m.half();
+                let h = self.s.m.cast(c, Cast::FpTrunc, f, f16t);
                 return native_half_result(self, h);
             }
             return float_result(self, f);
@@ -13062,13 +13063,16 @@ impl<'a> Lower<'a> {
             "v_alignbit_b32" | "v_alignbyte_b32" => {
                 // The low dword of {a, b} >> shift.
                 let (a, b, sh) = (s(self, 0)?, s(self, 1)?, s(self, 2)?);
-                if let Some(sv) = self.s.m.int_k(sh) {
+                if let Some((_, sv)) = self.s.m.int_k(sh) {
+                    let sv = sv as u32;
                     let shift = if name == "v_alignbyte_b32" { (sv & 3) * 8 } else { sv & 31 };
                     if shift == 0 {
                         b
                     } else {
-                        let lo = self.s.m.bin(c, Bin::LShr, b, k(self, shift));
-                        let hi = self.s.m.bin(c, Bin::Shl, a, k(self, 32 - shift));
+                        let ks = k(self, shift);
+                        let kr = k(self, 32 - shift);
+                        let lo = self.s.m.bin(c, Bin::LShr, b, ks);
+                        let hi = self.s.m.bin(c, Bin::Shl, a, kr);
                         self.s.m.bin(c, Bin::Or, lo, hi)
                     }
                 } else {
