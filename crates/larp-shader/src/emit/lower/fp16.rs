@@ -71,6 +71,9 @@ impl Lower<'_> {
     pub(super) fn half_max_min(&mut self, max: bool, a: V, b: V) -> V {
         let c = self.cur;
         let r = self.binary_f16(if max { 35 } else { 36 }, a, b);
+        if super::host_float_bits() & 1 != 0 {
+            return r;
+        }
         let i16t = self.s.m.int(16);
         let f16t = self.s.m.half();
         let ia = self.s.m.cast(c, Cast::Bitcast, a, i16t);

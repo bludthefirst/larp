@@ -3096,24 +3096,12 @@ impl<'a> Lower<'a> {
             matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                 && (i.name().contains("store") || i.name().contains("atomic"))
         });
-        // A compute program whose threads hand each other data through memory across its group
-        // barriers (writes and reads of views, `s_barrier`): mark its UAVs globally coherent.
-        // The console runs a group on one CU (shared vector cache); an AMD RDNA host runs it
-        // on a WGP (two CUs with separate caches), where a read after the barrier can observe
-        // stale bytes rewritten by the other CU (tearing NPC mouths in `0aa7934094794dbf`,
-        // #1119). On for AMD hosts; `LARP_COHERENT_VIEWS=0`/`1` forces it. (Ported from
-        // blueoutpost/CNF-Larp-linux-amd.)
-        if matches!(x.native.stage, HwStage::Cs)
+        // Narrowed `coherent_views` is set below once `l.used_kind()` is available,
+        // so read-only SRV loads do not force `GLC=1` on write-only compute UAVs.
+        let need_coherent_check = matches!(x.native.stage, HwStage::Cs)
             && writes_uavs
             && insts().any(|i| i.name() == "s_barrier")
-            && insts().any(|i| {
-                matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
-                    && i.name().contains("load")
-            })
-            && coherent_views_enabled()
-        {
-            s.coherent_views = true;
-        }
+            && coherent_views_enabled();
         let mut console_lanes = false;
         // LDS accesses get a group barrier each (a console wave split in two host waves)
         let mut split_lds = false;
@@ -3314,6 +3302,9 @@ impl<'a> Lower<'a> {
                 max_primitives: ms.max_primitives,
                 topology: ms.topology,
             });
+            if !console_lanes && amd_wave32_cs_for(host_is_amd(), s.lds_dwords, x.native.wave64) {
+                s.wave_size = Some(32);
+            }
             // Barriers order the lanes' LDS accesses; the console's
             // allocation request needs them too, but the host does not. One
             // lane sends that request, and what it dominates (the path for
@@ -3369,7 +3360,7 @@ impl<'a> Lower<'a> {
             Some((_, false, all)) if !LOCAL_WAVES.get() && MADE.get() => super::made::find(p, x.st, all),
             _ => Default::default(),
         };
-        Lower {
+        let mut l = Lower {
             s,
             x,
             bad,
@@ -3492,7 +3483,23 @@ impl<'a> Lower<'a> {
             ray_queries: HashMap::new(),
             user_zero: None,
             user_zero_loading: false,
+        };
+        if need_coherent_check {
+            let reads_uav = p.blocks.iter().enumerate().any(|(bi, blk)| {
+                blk.insts.iter().enumerate().any(|(ii, inst)| {
+                    matches!(inst.fields, Fields::Image { .. } | Fields::Buffer { .. })
+                        && inst.name().contains("load")
+                        && l.descriptors
+                            .get(&(bi, ii))
+                            .and_then(|src| l.used_kind(src))
+                            .is_none_or(|u| u.kind == ResourceType::Uav)
+                })
+            });
+            if reads_uav {
+                l.s.coherent_views = true;
+            }
         }
+        l
     }
 
     /// The dword of the program's code at byte `byte` (a constant table
