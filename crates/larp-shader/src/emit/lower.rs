@@ -13264,6 +13264,14 @@ impl<'a> Lower<'a> {
                     // showed bands that flickered. Nothing changes in a host wave
                     // of 32.
                     lane = m31(self, lane);
+                    // An all-ones mask on a wave32 lane: the lane's own number
+                    // for `lo`, and nothing below it in the upper half for
+                    // `hi`, without building the mask.
+                    return Ok(if name == "v_mbcnt_lo_u32_b32" {
+                        self.s.m.bin(c, Bin::Add, lane, b)
+                    } else {
+                        b
+                    });
                 }
                 let below = if name == "v_mbcnt_lo_u32_b32" {
                     lane
@@ -13316,6 +13324,76 @@ impl<'a> Lower<'a> {
                     let x = self.fsrc(inst, 0)?;
                     self.as_int(x)
                 };
+                // A constant mask for one of the common classes (NaN, infinity,
+                // zero, finite, normal) is a compare of the magnitude: a few
+                // operations in place of the full classifier below.
+                let const_mask = {
+                    let Fields::Valu(v) = &inst.fields else {
+                        unreachable!()
+                    };
+                    match v.src.get(1) {
+                        Some(&Operand::Const(code)) if (128..=192).contains(&code) => {
+                            Some(u32::from(code) - 128)
+                        }
+                        Some(&Operand::Literal(l)) => Some(l),
+                        _ => None,
+                    }
+                };
+                if let Some(cm) = const_mask {
+                    if Self::sdwa_src(inst, 1).is_none() {
+                        let (abs_m, inf_v, min_normal) =
+                            if f16 { (0x7FFF, 0x7C00, 0x0400) } else { (0x7FFF_FFFF, 0x7F80_0000, 0x0080_0000) };
+                        let mag = |l: &mut Self| {
+                            let m = l.s.m.i32(abs_m);
+                            l.s.m.bin(c, Bin::And, x, m)
+                        };
+                        match cm {
+                            // Any NaN.
+                            0x3 => {
+                                let a = mag(self);
+                                let inf = self.s.m.i32(inf_v);
+                                let r = self.s.m.cmp(c, pred::IUGT, a, inf);
+                                self.lane_bits_for(inst, r);
+                                return Ok(());
+                            }
+                            // Either infinity.
+                            0x204 => {
+                                let a = mag(self);
+                                let inf = self.s.m.i32(inf_v);
+                                let r = self.s.m.cmp(c, pred::EQ, a, inf);
+                                self.lane_bits_for(inst, r);
+                                return Ok(());
+                            }
+                            // Either zero.
+                            0x60 => {
+                                let a = mag(self);
+                                let z = self.s.m.i32(0);
+                                let r = self.s.m.cmp(c, pred::EQ, a, z);
+                                self.lane_bits_for(inst, r);
+                                return Ok(());
+                            }
+                            // Finite (normal, denormal, zero).
+                            0x1F8 => {
+                                let a = mag(self);
+                                let inf = self.s.m.i32(inf_v);
+                                let r = self.s.m.cmp(c, pred::IULT, a, inf);
+                                self.lane_bits_for(inst, r);
+                                return Ok(());
+                            }
+                            // Normal, either sign.
+                            0x108 => {
+                                let a = mag(self);
+                                let lo = self.s.m.i32(min_normal);
+                                let span = self.s.m.i32(inf_v - min_normal);
+                                let d = self.s.m.bin(c, Bin::Sub, a, lo);
+                                let r = self.s.m.cmp(c, pred::IULT, d, span);
+                                self.lane_bits_for(inst, r);
+                                return Ok(());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let mask = self.src(inst, 1)?;
                 let k = |l: &mut Self, v: u32| l.s.m.i32(v);
                 let (exp_sh, sign_sh, exp_mask, mant_mask, quiet_bit) = if f16 {
