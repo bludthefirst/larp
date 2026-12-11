@@ -484,6 +484,17 @@ fn translate_program(
                     Ok(mut shader) => {
                         *counter(t, p.stage, 1) += 1;
                         emitted = true;
+                        // `LARP_TRANSLATE_SAVE=<dir>`: the emitted DXIL, for offline
+                        // analysis with a host compiler.
+                        if let Some(dir) = std::env::var_os("LARP_TRANSLATE_SAVE")
+                            && let Some(stage) = shader_replace::stage_name(p.stage)
+                        {
+                            let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{hash}.{stage}.dxil")), &shader.dxil);
+                            let _ = std::fs::write(
+                                std::path::Path::new(&dir).join(format!("{hash}.{stage}.console")),
+                                format!("vgprs={} wave64={}\n", p.vgprs, p.wave64),
+                            );
+                        }
                         // Kills whose killed lanes go on with their quad.
                         let [by_quad, on] = emit::live_quads_lowered();
                         if by_quad + on > 0 {
